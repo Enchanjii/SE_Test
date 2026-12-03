@@ -3,13 +3,16 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Models\Role;
 use App\Models\User;
 use App\Services\AccountProfileName;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\InvalidStateException;
 use Throwable;
@@ -25,7 +28,7 @@ class GoogleAuthController extends Controller
 
     public function redirect(): RedirectResponse
     {
-        if (! self::configured()) {
+        if (!self::configured()) {
             return $this->failure('Google sign-in is currently unavailable. Please use your account credentials.');
         }
 
@@ -38,7 +41,7 @@ class GoogleAuthController extends Controller
 
     public function callback(Request $request): RedirectResponse
     {
-        if (! self::configured()) {
+        if (!self::configured()) {
             return $this->failure('Google sign-in is currently unavailable. Please use your account credentials.');
         }
 
@@ -58,23 +61,58 @@ class GoogleAuthController extends Controller
 
             // The hd request parameter is only a hint. Check Google's actual
             // hosted-domain and verified-email claims before linking an account.
-            if (! filter_var($email, FILTER_VALIDATE_EMAIL)
-                || ! str_ends_with($email, '@'.$domain)
+            if (
+                !filter_var($email, FILTER_VALIDATE_EMAIL)
+                || !str_ends_with($email, '@' . $domain)
                 || ($raw['email_verified'] ?? false) !== true
                 || strtolower((string) ($raw['hd'] ?? '')) !== $domain
-                || $googleId === '') {
+                || $googleId === ''
+            ) {
                 return $this->failure('Please sign in with a verified @uic.edu.ph Google account.');
             }
 
-            $user = DB::transaction(function () use ($email, $googleId, $raw) {
+            $user = DB::transaction(function () use ($email, $googleId, $raw, $identity) {
                 $matches = User::whereRaw('LOWER(email) = ?', [$email])->lockForUpdate()->limit(2)->get();
-                if ($matches->count() !== 1 || $matches->first()->is_demo_account) {
+
+                if ($matches->count() > 1) {
                     return null;
                 }
-                $user = $matches->first();
-                if (($user->google_id && $user->google_id !== $googleId)
-                    || User::where('google_id', $googleId)->whereKeyNot($user->id)->exists()) {
-                    return null;
+
+                if ($matches->count() === 1) {
+                    $user = $matches->first();
+
+                    if ($user->is_demo_account) {
+                        return null;
+                    }
+
+                    if (
+                        ($user->google_id && $user->google_id !== $googleId)
+                        || User::where('google_id', $googleId)->whereKeyNot($user->id)->exists()
+                    ) {
+                        return null;
+                    }
+                } else {
+                    if (User::where('google_id', $googleId)->exists()) {
+                        return null;
+                    }
+
+                    $studentRole = Role::firstOrCreate(['name' => 'Student']);
+                    $fullName = trim((string) $identity->getName());
+                    $nameParts = $fullName !== '' ? preg_split('/\s+/', $fullName, 2) : [];
+
+                    $user = new User();
+                    $user->forceFill([
+                        'first_name' => $raw['given_name'] ?? ($nameParts[0] ?? 'UIC'),
+                        'last_name' => $raw['family_name'] ?? ($nameParts[1] ?? 'Student'),
+                        'email' => $email,
+                        'password' => Hash::make(Str::random(32)),
+                        'role_id' => $studentRole->id,
+                        'program' => 'Master of Arts in Education',
+                    ])->save();
+
+                    if (method_exists($user, 'roles')) {
+                        $user->roles()->sync([$studentRole->id]);
+                    }
                 }
 
                 $names = app(AccountProfileName::class);
@@ -91,7 +129,7 @@ class GoogleAuthController extends Controller
                 return $user;
             });
 
-            if (! $user) {
+            if (!$user) {
                 return $this->failure('No matching account is available for this Google sign-in. Please contact your system administrator.');
             }
 
