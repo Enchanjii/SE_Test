@@ -1,10 +1,10 @@
 # syntax=docker/dockerfile:1
 FROM php:8.3-apache-bookworm AS php-base
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates git unzip libzip-dev libpng-dev libjpeg62-turbo-dev \
+    ca-certificates git unzip libpq-dev libzip-dev libpng-dev libjpeg62-turbo-dev \
     libfreetype6-dev libonig-dev libicu-dev \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
-    && docker-php-ext-install -j2 pdo_mysql mbstring gd zip intl bcmath \
+    && docker-php-ext-install -j2 pdo_mysql pdo_pgsql pgsql mbstring gd zip intl bcmath \
     && a2enmod rewrite headers \
     && (getent group 1000 >/dev/null || groupadd --gid 1000 render-secrets) \
     && usermod -a -G 1000 www-data \
