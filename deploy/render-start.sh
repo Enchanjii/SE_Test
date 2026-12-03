@@ -25,7 +25,7 @@ if [ -n "${MYSQL_ATTR_SSL_CA:-}" ]; then
 fi
 # Runtime secrets must not be baked into the image or regenerated each restart.
 php artisan config:clear
-if [ "${RUN_MIGRATIONS:-false}" = "true" ]; then
+if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
     php artisan migrate --force --no-interaction
 fi
 if [ "${HOSTED_DEMO_ENABLED:-false}" = "true" ]; then
